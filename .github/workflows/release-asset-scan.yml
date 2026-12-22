@@ -30,10 +30,12 @@ jobs:
       # The agent embeds the Node.js runtime, whose own text trips some rules. Fetch the official
       # binaries, check them against nodejs.org's checksums, and compare against those.
       - name: Fetch the stock Node.js binaries
-        env:
-          NODE_VERSION: v22.23.5
         run: |
           set -euo pipefail
+          # The agent names the runtime it embeds. A wrong answer only means a stricter scan or a failed
+          # checksum, never a looser one: whatever is fetched must be an official Node.js build.
+          NODE_VERSION="$(python3 scripts/scan-assets.py --node-version assets)"
+          echo "embedded runtime: $NODE_VERSION"
           B="https://nodejs.org/dist/$NODE_VERSION"
           mkdir -p dl/win-x64 node-base && cd dl
           curl -fsSLO "$B/SHASUMS256.txt"

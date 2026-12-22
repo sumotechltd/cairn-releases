@@ -79,8 +79,21 @@ def finding(rx, data, base, allowed):
         return True
     return False
 
+def node_version(paths):
+    """The one Node.js version embedded in the agent executables, as vX.Y.Z."""
+    found = set()
+    for p in paths:
+        for label, data in blobs(p):
+            if label.rsplit("/", 1)[-1] in ("subk", "subk.exe"):
+                found |= set(re.findall(rb"nodejs\.org/download/release/(v\d+\.\d+\.\d+)/", data))
+    if len(found) != 1:
+        print(f"scan-assets: expected one embedded Node.js version, found {len(found)}", file=sys.stderr); sys.exit(2)
+    return found.pop().decode()
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--node-version"]:
+        print(node_version([os.path.join(r, f) for r, _, fs in os.walk(args[1]) for f in sorted(fs)])); return
     node_dir = None
     if "--node-dir" in args:
         i = args.index("--node-dir"); node_dir = args[i + 1]; del args[i:i + 2]
