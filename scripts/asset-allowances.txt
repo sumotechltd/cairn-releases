@@ -1,0 +1,6 @@
+# SHA-256 of whole tokens that are public by design. Exact and case-sensitive.
+0177fafaecf890dbe0caf02103343103feefe4b58cd4bd50628f27bbedc9af6a  public version list
+4c34f42bdac8ae96369c3312db38cc698224a70eab0f87f99ac39260722f9925  public help pages
+1032ed10e4131c1e8ef16494fc4c90528af872a511d4269737198e7d88525490  public help page about updates
+466038a330e8b72fe3b2960bb7b1ede8e84d6247cd261d071fee53737ec4bf6c  made-up device id in a help message
+4eb3b6ee586617b649527a9be0f5335a33303902b7d0d99cfd8b418140028f2d  author credit in a public npm package

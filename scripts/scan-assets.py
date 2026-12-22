@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Scan release assets (archives, installers, binaries) byte-for-byte against the privacy deny-list.
-Usage: scan-assets.py <dir>   (deny-list from $PRIVACY_DENYLIST or $PRIVACY_DENYLIST_FILE)
+Usage: scan-assets.py <dir> [--node-dir <dir>]   (deny-list from $PRIVACY_DENYLIST or $PRIVACY_DENYLIST_FILE)
+Two narrow exceptions, so real findings are not lost among false alarms:
+  * --node-dir holds the official Node.js binaries (linux, win, darwin). A hit inside the agent executable is
+    ignored only if the same bytes, with 24 bytes of context on each side, are in that platform's stock Node.
+  * scripts/asset-allowances.txt lists SHA-256 hashes of whole tokens that are public by design.
 Archives (.tar.gz/.tgz/.zip) are extracted first. Reports only file names and rule numbers, never the
 matched text, so the log itself cannot leak what the rules protect. Exit 1 on any hit, 2 on setup error."""
-import io, os, re, sys, tarfile, zipfile
+import hashlib, os, re, sys, tarfile, zipfile
 
 def rules():
     raw = os.environ.get("PRIVACY_DENYLIST")
@@ -36,22 +40,65 @@ def blobs(path):
     else:
         yield name, open(path, "rb").read()
 
+TOKEN = rb"[A-Za-z0-9_./:@-]"
+CTX = 24
+
+def allowances():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asset-allowances.txt")
+    if not os.path.exists(path):
+        return set()
+    return {l.split()[0] for l in open(path) if l.strip() and not l.startswith("#")}
+
+def token(data, start, end):
+    """The whole run of URL/identifier characters around a match."""
+    while start > 0 and re.match(TOKEN, data[start - 1:start]): start -= 1
+    while end < len(data) and re.match(TOKEN, data[end:end + 1]): end += 1
+    return data[start:end].rstrip(b".")   # a full stop ending a sentence is not part of the token
+
+def baseline_for(label, node_dir):
+    """Stock Node for this platform, only for the agent executable itself."""
+    if not node_dir or label.rsplit("/", 1)[-1] not in ("subk", "subk.exe"):
+        return b""
+    for plat in ("linux", "darwin", "win"):
+        if f"-{plat}-" in label.split("!")[0]:
+            return open(os.path.join(node_dir, plat), "rb").read()   # missing baseline is an error, not a pass
+    return b""
+
+def finding(rx, data, base, allowed):
+    for m in rx.finditer(data):
+        if hashlib.sha256(token(data, m.start(), m.end())).hexdigest() in allowed:
+            continue
+        if base and data[max(0, m.start() - CTX):m.end() + CTX] in base:
+            continue
+        # Up to 4 bytes of machine code between non-text bytes: neighbouring table entries move when the
+        # agent is embedded, so compare a shorter window. Readable text never takes this path.
+        near = data[max(0, m.start() - 4):m.start()] + data[m.end():m.end() + 4]
+        if base and m.end() - m.start() <= 4 and not any(32 <= b < 127 for b in near) \
+                and data[max(0, m.start() - 4):m.end() + 4] in base:
+            continue
+        return True
+    return False
+
 def main():
-    d = sys.argv[1] if len(sys.argv) > 1 else "."
+    args = sys.argv[1:]
+    node_dir = None
+    if "--node-dir" in args:
+        i = args.index("--node-dir"); node_dir = args[i + 1]; del args[i:i + 2]
+    d = args[0] if args else "."
     if not os.path.exists(d):
         print(f"scan-assets: {d} does not exist"); sys.exit(2)
-    rx = rules()
+    rx, allowed = rules(), allowances()
     bad = 0
     paths = [d] if os.path.isfile(d) else [os.path.join(r, f) for r, _, fs in os.walk(d) for f in sorted(fs)]
     if not paths:
         print("scan-assets: nothing to scan"); sys.exit(2)
     for p in paths:
-        if True:
-            for label, data in blobs(p):
-                hits = [str(i + 1) for i, r in enumerate(rx) if r.search(data)]
-                if hits:
-                    bad += 1
-                    print(f"FAIL {label}: rules {', '.join(hits)}")
+        for label, data in blobs(p):
+            base = baseline_for(label, node_dir)
+            hits = [str(i + 1) for i, r in enumerate(rx) if finding(r, data, base, allowed)]
+            if hits:
+                bad += 1
+                print(f"FAIL {label}: rules {', '.join(hits)}")
     if bad:
         print(f"scan-assets: {bad} file(s) contain deny-listed content; the release must not be public."); sys.exit(1)
     print(f"scan-assets: clean ({len(rx)} rules)")

@@ -27,13 +27,32 @@ jobs:
           mkdir -p assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
           ls -la assets
+      # The agent embeds the Node.js runtime, whose own text trips some rules. Fetch the official
+      # binaries, check them against nodejs.org's checksums, and compare against those.
+      - name: Fetch the stock Node.js binaries
+        env:
+          NODE_VERSION: v22.23.5
+        run: |
+          set -euo pipefail
+          B="https://nodejs.org/dist/$NODE_VERSION"
+          mkdir -p dl/win-x64 node-base && cd dl
+          curl -fsSLO "$B/SHASUMS256.txt"
+          curl -fsSLO "$B/node-$NODE_VERSION-linux-x64.tar.xz"
+          curl -fsSLO "$B/node-$NODE_VERSION-darwin-arm64.tar.gz"
+          curl -fsSL -o win-x64/node.exe "$B/win-x64/node.exe"
+          grep -E " (node-$NODE_VERSION-linux-x64\.tar\.xz|node-$NODE_VERSION-darwin-arm64\.tar\.gz|win-x64/node\.exe)$" SHASUMS256.txt > want.txt
+          test "$(wc -l < want.txt)" -eq 3
+          sha256sum -c want.txt
+          tar -xJOf "node-$NODE_VERSION-linux-x64.tar.xz" "node-$NODE_VERSION-linux-x64/bin/node" > ../node-base/linux
+          tar -xzOf "node-$NODE_VERSION-darwin-arm64.tar.gz" "node-$NODE_VERSION-darwin-arm64/bin/node" > ../node-base/darwin
+          cp win-x64/node.exe ../node-base/win
       - name: Scan assets against the privacy deny-list
         id: scan
         env:
           PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}
-        run: python3 scripts/scan-assets.py assets
-      - name: Pull the release back to draft on any finding
-        if: failure() && steps.scan.outcome == 'failure'
+        run: python3 scripts/scan-assets.py assets --node-dir node-base
+      - name: Pull the release back to draft on any failure
+        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
